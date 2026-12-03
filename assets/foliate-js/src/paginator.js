@@ -747,13 +747,13 @@ export class Paginator extends HTMLElement {
 
     return { height, width, margin, gap, columnWidth, topMargin, bottomMargin }
   }
-  render() {
+  render(anchor = this.#anchor) {
     if (!this.#view) return
     this.#view.render(this.#beforeRender({
       vertical: this.#vertical,
       rtl: this.#rtl,
     }))
-    this.scrollToAnchor(this.#anchor)
+    return this.scrollToAnchor(anchor)
   }
   get scrolled() {
     return this.getAttribute('flow') === 'scrolled'
@@ -1116,6 +1116,7 @@ export class Paginator extends HTMLElement {
     return this.#scrollTo(offset, reason, smooth)
   }
   async scrollToAnchor(anchor, select) {
+    anchor = this.resolveVisibleAnchor?.(anchor) ?? anchor
     this.#anchor = anchor
     const rects = uncollapse(anchor)?.getClientRects?.()
     // if anchor is an element or a range
@@ -1278,8 +1279,13 @@ export class Paginator extends HTMLElement {
         this.setStyles(this.#styles)
         this.dispatchEvent(new CustomEvent('load', { detail }))
       }
-      await this.#display(Promise.resolve(this.sections[index].load())
-        .then(src => ({ index, src, anchor, onLoad, select }))
+      await this.#display(Promise.all([
+        this.sections[index].load(),
+        this.prepareSection?.(index),
+      ]).then(([src, sectionContext]) => ({
+        index, src, anchor, select,
+        onLoad: detail => onLoad({ ...detail, sectionContext }),
+      }))
         .catch(e => {
           console.warn(e)
           console.warn(new Error(`Failed to load section ${index}`))

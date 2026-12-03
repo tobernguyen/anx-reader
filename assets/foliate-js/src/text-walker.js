@@ -1,3 +1,5 @@
+import { EMBEDDED_HIDDEN_ATTR } from './embedded-translations.js'
+
 const walkRange = (range, walker) => {
     const nodes = []
     for (let node = walker.currentNode; node; node = walker.nextNode()) {
@@ -24,7 +26,7 @@ const acceptNode = node => {
         if (name === 'script' || name === 'style') return NodeFilter.FILTER_REJECT
         
         // Skip translation elements to preserve CFI calculations
-        if (node.classList && node.classList.contains('translated-text')) {
+        if (node.classList?.contains('translated-text') || node.hasAttribute(EMBEDDED_HIDDEN_ATTR)) {
             return NodeFilter.FILTER_REJECT
         }
         

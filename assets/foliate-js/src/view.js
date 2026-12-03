@@ -1,6 +1,7 @@
 import * as CFI from './epubcfi.js'
 import { TOCProgress, SectionProgress } from './progress.js'
 import { Overlayer } from './overlayer.js'
+import { EmbeddedTranslations } from './embedded-translations.js'
 import { textWalker } from './text-walker.js'
 import { Translator, TranslationMode } from './translator.js'
 const { TTS } = await import('./tts.js')
@@ -76,6 +77,7 @@ export class View extends HTMLElement {
   history = new History()
   #lastCfi = null
   #translator = new Translator()
+  #embeddedTranslations
   constructor() {
     super()
     this.history.addEventListener('popstate', ({ detail }) => {
@@ -195,7 +197,28 @@ export class View extends HTMLElement {
     }
   }
 
-  #onLoad({ doc, index }) {
+  async enableEmbeddedTranslations(showBoth, onDetected) {
+    const translations = new EmbeddedTranslations(this.book, showBoth, onDetected)
+    this.#embeddedTranslations = translations
+    this.renderer.prepareSection = index => translations.prepare(index)
+    this.renderer.resolveVisibleAnchor = anchor => translations.visibleAnchor(anchor)
+    await translations.scan()
+  }
+  getEmbeddedTranslation(range) {
+    return this.#embeddedTranslations?.translationAt(range)
+  }
+  async setShowBothEmbeddedLanguages(showBoth) {
+    if (!this.#embeddedTranslations) return
+    const doc = this.renderer.getContents()[0]?.doc
+    const anchor = this.lastLocation?.range?.cloneRange()
+    anchor?.collapse(true)
+    this.deselect()
+    this.#embeddedTranslations.setShowBoth(showBoth, doc)
+    this.clearSearch()
+    await this.renderer.render(anchor)
+  }
+  #onLoad({ doc, index, sectionContext }) {
+    this.#embeddedTranslations?.attach(doc, index, sectionContext)
     // set language and dir if not already set
     doc.documentElement.lang ||= this.language.canonical ?? ''
     if (!this.language.isCJK)
@@ -522,8 +545,14 @@ export class View extends HTMLElement {
   goRight() {
     return this.book.dir === 'rtl' ? this.prev() : this.next()
   }
+  async #prepareSearchDocument(doc, index) {
+    if (!this.#embeddedTranslations) return
+    const neighbors = await this.#embeddedTranslations.prepare(index, false)
+    this.#embeddedTranslations.attach(doc, index, neighbors)
+  }
   async * #searchSection(matcher, query, index) {
     const doc = await this.book.sections[index].createDocument()
+    await this.#prepareSearchDocument(doc, index)
     for (const { range, excerpt } of matcher(doc, query))
       yield { cfi: this.getCFI(index, range), excerpt }
   }
@@ -532,6 +561,7 @@ export class View extends HTMLElement {
     for (const [index, { createDocument }] of sections.entries()) {
       if (!createDocument) continue
       const doc = await createDocument()
+      await this.#prepareSearchDocument(doc, index)
       const subitems = Array.from(matcher(doc, query), ({ range, excerpt }) =>
         ({ cfi: this.getCFI(index, range), excerpt }))
       const progress = (index + 1) / sections.length

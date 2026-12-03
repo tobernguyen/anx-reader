@@ -17,6 +17,7 @@ String generateUrl(
   String? backgroundColor,
   bool? importing,
   bool isDarkMode = false,
+  bool? showBothEmbeddedLanguages,
 }) {
   String indexHtmlPath =
       "http://127.0.0.1:${Server().port}/foliate-js/index.html";
@@ -109,6 +110,8 @@ String generateUrl(
     'initialCfi': cfi,
     'style': style,
     'readingRules': readingRules,
+    if (showBothEmbeddedLanguages != null)
+      'showBothEmbeddedLanguages': showBothEmbeddedLanguages,
   };
 
   String query = '';

@@ -43,6 +43,7 @@ import 'package:anx_reader/utils/webView/gererate_url.dart';
 import 'package:anx_reader/utils/webView/webview_console_message.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:anx_reader/widgets/context_menu/context_menu.dart';
+import 'package:anx_reader/widgets/reading_page/embedded_translation_tooltip.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/page_turning/diagram.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/page_turning/types_and_icons.dart';
 import 'package:anx_reader/widgets/reading_page/style_widget.dart';
@@ -90,6 +91,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
   int chapterCurrentPage = 0;
   int chapterTotalPages = 0;
   OverlayEntry? contextMenuEntry;
+  final embeddedTranslationsAvailable = ValueNotifier<bool>(false);
   AnimationController? _animationController;
   Animation<double>? _animation;
   bool showHistory = false;
@@ -139,6 +141,66 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     webViewController.execute('''
       nextSection()
       ''');
+  }
+
+  bool get showBothEmbeddedLanguages =>
+      Prefs().showBothEmbeddedLanguages(widget.book.id);
+
+  Future<void> setShowBothEmbeddedLanguages(bool showBoth) async {
+    await Prefs().saveShowBothEmbeddedLanguages(widget.book.id, showBoth);
+    if (!mounted) return;
+    await webViewController.callAsyncJavaScript(
+      functionBody: 'await window.setShowBothEmbeddedLanguages($showBoth);',
+    );
+  }
+
+  Future<bool> _onEmbeddedTranslationHold(List<dynamic> args) async {
+    if (!mounted ||
+        !embeddedTranslationsAvailable.value ||
+        !_isTopOfNavigationStack ||
+        args.isEmpty ||
+        args.first is! Map) {
+      return false;
+    }
+    final payload = args.first as Map;
+    final text = payload['text'];
+    final position = payload['pos'];
+    final viewport = context.findRenderObject();
+    if (text is! String ||
+        text.isEmpty ||
+        position is! Map ||
+        viewport is! RenderBox ||
+        !viewport.hasSize) {
+      return false;
+    }
+    final left = position['left'];
+    final right = position['right'];
+    final top = position['top'];
+    final bottom = position['bottom'];
+    if (left is! num ||
+        right is! num ||
+        top is! num ||
+        bottom is! num ||
+        !left.isFinite ||
+        !right.isFinite ||
+        !top.isFinite ||
+        !bottom.isFinite) {
+      return false;
+    }
+    Offset toScreen(num x, num y) => viewport.localToGlobal(
+        Offset(x * viewport.size.width, y * viewport.size.height));
+    final anchor =
+        Rect.fromPoints(toScreen(left, top), toScreen(right, bottom));
+
+    readingPageKey.currentState?.resetAwakeTimer();
+    removeOverlay();
+    final select = await showEmbeddedTranslationTooltip(
+      context,
+      anchor: anchor,
+      text: text,
+    );
+    if (mounted && select != true) restoreReaderFocus();
+    return mounted && select == true;
   }
 
   void setTranslationMode(TranslationModeEnum mode) {
@@ -715,6 +777,16 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
           ref.read(bookTocProvider.notifier).setToc(toc);
         });
     controller.addJavaScriptHandler(
+      handlerName: 'onEmbeddedTranslationsDetected',
+      callback: (_) {
+        if (mounted) embeddedTranslationsAvailable.value = true;
+      },
+    );
+    controller.addJavaScriptHandler(
+      handlerName: 'onEmbeddedTranslationHold',
+      callback: _onEmbeddedTranslationHold,
+    );
+    controller.addJavaScriptHandler(
         handlerName: 'onSelectionEnd',
         callback: (args) {
           removeOverlay();
@@ -1006,6 +1078,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
   void dispose() {
     _scrollDebounceTimer?.cancel();
     _animationController?.dispose();
+    embeddedTranslationsAvailable.dispose();
     saveReadingProgress();
     removeOverlay();
     super.dispose();
@@ -1248,6 +1321,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
       backgroundColor: backgroundColor,
       textColor: textColor,
       isDarkMode: Theme.of(context).brightness == Brightness.dark,
+      showBothEmbeddedLanguages:
+          AnxPlatform.isAndroid ? showBothEmbeddedLanguages : null,
     );
 
     final webView = EpubWebView(

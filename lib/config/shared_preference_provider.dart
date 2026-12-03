@@ -218,6 +218,13 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool showBothEmbeddedLanguages(int bookId) =>
+      prefs.getBool('showBothEmbeddedLanguages.$bookId') ?? false;
+
+  Future<void> saveShowBothEmbeddedLanguages(int bookId, bool showBoth) async {
+    await prefs.setBool('showBothEmbeddedLanguages.$bookId', showBoth);
+  }
+
   BookStyle get bookStyle {
     String? bookStyleJson = prefs.getString('readStyle');
     if (bookStyleJson == null) return BookStyle();

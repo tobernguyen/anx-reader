@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Embedded EPUB translation tests</title>
+<pre id="result">Running…</pre>
+<script type="module">
+import { EmbeddedTranslations, EMBEDDED_HIDDEN_ATTR, matchSentence } from '../src/embedded-translations.js'
+import { fromRange } from '../src/epubcfi.js'
+
+const output = document.querySelector('#result')
+let assertions = 0
+const equal = (actual, expected, label) => {
+  if (actual !== expected) throw new Error(label + ': expected ' + expected + ', got ' + actual)
+  assertions++
+}
+const xhtml = body => new DOMParser().parseFromString(
+  '<html xmlns="http://www.w3.org/1999/xhtml"><head/><body>' + body + '</body></html>',
+  'application/xhtml+xml',
+)
+const rangeAt = (doc, id, offset = 0, first = true) => {
+  const element = doc.getElementById(id)
+  const node = first ? element.firstChild : element.lastChild
+  const range = doc.createRange()
+  range.setStart(node, offset)
+  range.setEnd(node, offset + 1)
+  return range
+}
+const translator = (chapters, onDetected, showBoth = false) => new EmbeddedTranslations({
+  metadata: { language: ['en-US'] },
+  sections: chapters.map(chapter => ({ size: chapter.length, createDocument: () => xhtml(chapter) })),
+}, showBoth, onDetected)
+
+try {
+  const chapters = [
+    '<h1>Chapter one</h1>' +
+      '<p id="first">One thing. <em>Hold</em> here.</p>' +
+      '<p dir="auto" xml:lang="vi-VN">Điều thứ nhất. Giữ ở đây.</p>' +
+      '<p id="repeated">One thing. <em>Hold</em> here.</p>' +
+      '<p dir="auto" lang="vi">Điều thứ hai. Thử ở đây.</p>' +
+      '<p id="foreign" lang="fr">Texte français.</p>' +
+      '<ul><li id="list">First item. <b>Second sentence.</b><br/>  <span dir="auto" lang="vi">' +
+        'Mục đầu tiên. Câu thứ hai.</span></li></ul>' +
+      '<p id="split">Translation starts in the next file.</p>',
+    '<p dir="auto" lang="vi">Bản dịch bắt đầu ở tệp tiếp theo.</p>' +
+      '<p id="chapter2">Next paragraph.</p>',
+  ]
+  let detected = 0
+  const translations = translator(chapters, () => detected++)
+  await translations.scan()
+  equal(detected, 1, 'Recognize a Calibre bilingual book')
+  const first = xhtml(chapters[0])
+  const second = xhtml(chapters[1])
+  const firstHold = rangeAt(first, 'first', 1, false)
+  const firstCFI = JSON.stringify(fromRange(firstHold))
+  translations.attach(first, 0, await translations.prepare(0))
+  translations.attach(second, 1, await translations.prepare(1))
+  equal(first.querySelectorAll('[' + EMBEDDED_HIDDEN_ATTR + ']').length, 4, 'Hide pairs and list break')
+  equal(second.body.firstElementChild.hasAttribute(EMBEDDED_HIDDEN_ATTR), true, 'Hide the paired start of the next file')
+  equal(translations.translationAt(firstHold), 'Giữ ở đây.', 'Select the second sentence through inline markup')
+  equal(translations.translationAt(rangeAt(first, 'repeated', 1, false)), 'Thử ở đây.', 'Repeated text uses its own pair')
+  equal(translations.translationAt(rangeAt(first, 'list')), 'Mục đầu tiên.', 'Select the original list text')
+  equal(translations.translationAt(rangeAt(first, 'split')), 'Bản dịch bắt đầu ở tệp tiếp theo.', 'Resolve a pair across spine files')
+  equal(translations.translationAt(rangeAt(first, 'foreign')), undefined, 'Keep unpaired foreign text')
+  equal(translations.visibleAnchor(first.getElementById('first').nextElementSibling).id, 'first', 'An old location in hidden text locates its original')
+  translations.setShowBoth(true, first)
+  equal(first.querySelectorAll('[' + EMBEDDED_HIDDEN_ATTR + ']').length, 0, 'Restore the EPUB layout')
+  equal(translations.translationAt(firstHold), undefined, 'Both-languages mode leaves the selection menu')
+  equal(JSON.stringify(fromRange(firstHold)), firstCFI, 'Keep the original EPUB CFI when changing modes')
+  translations.setShowBoth(false, first)
+  equal(translations.translationAt(firstHold), 'Giữ ở đây.', 'Restore tooltip mode')
+  const reopen = translator(chapters, () => {}, true)
+  await reopen.scan()
+  const reopenedDocument = xhtml(chapters[0])
+  reopen.attach(reopenedDocument, 0, await reopen.prepare(0))
+  equal(reopenedDocument.querySelectorAll('[' + EMBEDDED_HIDDEN_ATTR + ']').length, 0, 'Respect the saved choice on open')
+
+  const mono = '<p>Plain text with a <span dir="auto" lang="fr">foreign phrase</span>.</p>' +
+    '<p id="quote" dir="auto" lang="fr">An explicitly identified foreign paragraph.</p>'
+  const monolingual = translator([mono], () => { throw Error('False detection of a monolingual book') })
+  await monolingual.scan()
+  const monoDoc = xhtml(mono)
+  monolingual.attach(monoDoc, 0, await monolingual.prepare(0))
+  equal(monoDoc.querySelectorAll('[' + EMBEDDED_HIDDEN_ATTR + ']').length, 0, 'Respect embedded foreign quotations')
+
+  let lateDetected = false
+  const late = translator([...Array(12).fill(mono), chapters[0]], () => { lateDetected = true })
+  await late.scan()
+  equal(lateDetected, false, 'Bound the initial spine scan')
+  await late.prepare(12)
+  equal(lateDetected, true, 'Detect translations when opening a later chapter')
+  equal(matchSentence('One sentence.', 1, 'en', 'Câu đầu. Câu sau.', 'vi'), 'Câu đầu. Câu sau.', 'One source sentence may map to two target sentences')
+  equal(matchSentence('First. Second.', 8, 'en', 'Bản dịch gộp.', 'vi'), 'Bản dịch gộp.', 'Two source sentences may share one translation')
+  const nativeSegmenter = Intl.Segmenter
+  try {
+    Intl.Segmenter = undefined
+    equal(matchSentence('First! Second?', 8, 'en', 'Đầu! Sau?', 'vi'), 'Sau?', 'Punctuation fallback for old WebViews')
+  } finally {
+    Intl.Segmenter = nativeSegmenter
+  }
+  output.textContent = assertions + ' assertions passed'
+  output.dataset.status = 'passed'
+} catch (error) {
+  output.textContent = error.stack
+  output.dataset.status = 'failed'
+}
+</script>

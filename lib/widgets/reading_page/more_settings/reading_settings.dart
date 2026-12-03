@@ -25,6 +25,38 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
 
   @override
   Widget build(BuildContext context) {
+    Widget embeddedTranslationSettings() {
+      final player = epubPlayerKey.currentState;
+      if (player == null) return const SizedBox.shrink();
+
+      return ValueListenableBuilder<bool>(
+        valueListenable: player.embeddedTranslationsAvailable,
+        builder: (context, available, _) {
+          if (!available) return const SizedBox.shrink();
+          var updating = false;
+          return StatefulBuilder(
+            builder: (context, updateSwitch) => SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(L10n.of(context).readingPageShowBothLanguages),
+              value: player.showBothEmbeddedLanguages,
+              onChanged: updating
+                  ? null
+                  : (showBoth) async {
+                      updateSwitch(() => updating = true);
+                      try {
+                        await player.setShowBothEmbeddedLanguages(showBoth);
+                      } finally {
+                        if (context.mounted) {
+                          updateSwitch(() => updating = false);
+                        }
+                      }
+                    },
+            ),
+          );
+        },
+      );
+    }
+
     Widget convertChinese() {
       const iconStyle = TextStyle(fontSize: 16, fontWeight: FontWeight.bold);
       return StatefulBuilder(
@@ -695,6 +727,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
           const Divider(height: 20),
           writingMode(),
           translationMode(),
+          embeddedTranslationSettings(),
           columnCount(),
           columnThreshold(),
           convertChinese(),

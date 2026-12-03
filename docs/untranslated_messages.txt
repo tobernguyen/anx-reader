@@ -1,5 +1,8 @@
 {
   "ar": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText",
     "bookDetailFileFormat",
     "filePickerFailed",
     "settingsAiProviderReasoningEffort",
@@ -51,6 +54,9 @@
   ],
 
   "de": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText",
     "bookDetailFileFormat",
     "filePickerFailed",
     "settingsAiProviderReasoningEffort",
@@ -102,6 +108,9 @@
   ],
 
   "es": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText",
     "bookDetailFileFormat",
     "filePickerFailed",
     "settingsAiProviderReasoningEffort",
@@ -153,6 +162,9 @@
   ],
 
   "fr": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText",
     "bookDetailFileFormat",
     "filePickerFailed",
     "settingsAiProviderReasoningEffort",
@@ -204,6 +216,9 @@
   ],
 
   "it": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText",
     "bookDetailFileFormat",
     "filePickerFailed",
     "settingsAiProviderReasoningEffort",
@@ -255,6 +270,9 @@
   ],
 
   "ja": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText",
     "bookDetailFileFormat",
     "filePickerFailed",
     "settingsAiProviderReasoningEffort",
@@ -306,6 +324,9 @@
   ],
 
   "ko": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText",
     "bookDetailFileFormat",
     "filePickerFailed",
     "settingsAiProviderReasoningEffort",
@@ -357,6 +378,9 @@
   ],
 
   "pt": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText",
     "bookDetailFileFormat",
     "filePickerFailed",
     "settingsAiProviderReasoningEffort",
@@ -408,6 +432,9 @@
   ],
 
   "ro": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText",
     "bookDetailFileFormat",
     "filePickerFailed",
     "settingsAiProviderReasoningEffort",
@@ -459,6 +486,9 @@
   ],
 
   "ru": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText",
     "bookDetailFileFormat",
     "filePickerFailed",
     "settingsAiProviderReasoningEffort",
@@ -510,6 +540,9 @@
   ],
 
   "tr": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText",
     "bookDetailFileFormat",
     "filePickerFailed",
     "settingsAiProviderReasoningEffort",
@@ -558,5 +591,29 @@
     "settingsSyncWebdavUrlHint",
     "settingsAdvancedTrustUserCertificates",
     "settingsAdvancedTrustUserCertificatesDesc"
+  ],
+
+  "zh": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText"
+  ],
+
+  "zh_CN": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText"
+  ],
+
+  "zh_LZH": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText"
+  ],
+
+  "zh_TW": [
+    "readingPageShowBothLanguages",
+    "readingPageEmbeddedTranslation",
+    "readingPageSelectText"
   ]
 }

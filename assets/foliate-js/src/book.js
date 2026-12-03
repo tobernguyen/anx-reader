@@ -367,7 +367,7 @@ const getAutoPageLocationKey = (lastLocation, index) => {
   return `index:${index}|cfi:${cfi}|loc:${current}|chapter:${chapter}`;
 };
 
-const setSelectionHandler = (view, doc, index) => {
+const setSelectionHandler = (view, doc, index, onEmbeddedHold) => {
   let hasActiveSelection = false;
   let lastPointerUpRange = null;
   doc.__anxSelectionClearedAt = 0;
@@ -589,6 +589,13 @@ const setSelectionHandler = (view, doc, index) => {
           // Do not re-expand on later selectionchange / handle drags.
           expandAndroidCjkSelection(doc);
           if (shouldSkipPointerUp()) return;
+          const held = getSelectionRange(doc.getSelection());
+          if (held && onEmbeddedHold?.(held.cloneRange())) {
+            hasActiveSelection = false;
+            lastPointerUpRange = null;
+            stopAutoPageSession(view);
+            return;
+          }
           handleSelection(view, doc, index);
         }, 600);
         return;
@@ -1262,6 +1269,7 @@ class Reader {
   #doc
   #index
   #originalContent
+  #embeddedTooltipOpen = false
   #bookMarkExists = false
   #upTriggered = false
   #bookmarkInfo = {
@@ -1287,6 +1295,11 @@ class Reader {
 
     if (importing) return
 
+    if (typeof showBothEmbeddedLanguages === 'boolean' &&
+        this.view.book instanceof EPUB && !this.view.isFixedLayout) {
+      await this.view.enableEmbeddedTranslations(showBothEmbeddedLanguages,
+        () => callFlutter('onEmbeddedTranslationsDetected'))
+    }
     this.view.addEventListener('load', this.#onLoad.bind(this))
     this.view.addEventListener('relocate', this.#onRelocate.bind(this))
     this.view.addEventListener('click-view', this.#onClickView.bind(this))
@@ -1295,8 +1308,6 @@ class Reader {
     this.view.addEventListener('doctouchend', this.#onTouchEnd.bind(this))
 
     setStyle()
-    if (!cfi)
-      this.view.renderer.next()
     this.setView(this.view)
     await this.view.init({ lastLocation: cfi })
 
@@ -1486,7 +1497,8 @@ class Reader {
   #onLoad({ detail: { doc, index } }) {
     this.#doc = doc
     this.#index = index
-    setSelectionHandler(this.view, doc, index)
+    setSelectionHandler(this.view, doc, index,
+      range => this.#showEmbeddedTranslation(doc, index, range))
 
     // if (!this.#originalContent) {
     // console.log('Saving original content', doc);
@@ -1503,6 +1515,28 @@ class Reader {
       // console.log('Applying code highlighting to loaded document, theme:', style.codeHighlightTheme)
       applyCodeHighlighting(style.codeHighlightTheme, doc)
     }
+  }
+
+  #showEmbeddedTranslation(doc, index, range) {
+    if (doc !== this.#doc || this.#embeddedTooltipOpen) return false
+    const text = this.view.getEmbeddedTranslation(range)
+    if (!text) return false
+
+    const position = getPosition(range)
+    const location = this.view.lastLocation?.cfi
+    const selection = doc.getSelection()
+    this.#embeddedTooltipOpen = true
+    selection.removeAllRanges()
+    Promise.resolve(callFlutter('onEmbeddedTranslationHold', { text, pos: position }))
+      .then(select => {
+        if (select !== true || doc !== this.#doc ||
+            location !== this.view.lastLocation?.cfi || !range.startContainer.isConnected) return
+        selection.addRange(range)
+        handleSelection(this.view, doc, index)
+      })
+      .catch(error => console.warn('Unable to show embedded translation', error))
+      .finally(() => { this.#embeddedTooltipOpen = false })
+    return true
   }
 
   #onRelocate({ detail }) {
@@ -1524,6 +1558,7 @@ class Reader {
   }
 
   #onClickView({ detail: { x, y } }) {
+    if (this.#embeddedTooltipOpen) return
     const selection = this.#doc?.getSelection?.()
     if (selection && getSelectionRange(selection)) {
       return
@@ -1848,7 +1883,7 @@ const open = async (file, cfi) => {
 
 const callFlutter = (name, data) => {
   // console.log('callFlutter', name, data)
-  window.flutter_inappwebview.callHandler(name, data)
+  return window.flutter_inappwebview.callHandler(name, data)
 }
 
 const setStyle = (oldStyle) => {
@@ -2576,6 +2611,8 @@ var url = JSON.parse(urlParams.get('url'))
 var initialCfi = JSON.parse(urlParams.get('initialCfi'))
 var style = JSON.parse(urlParams.get('style'))
 var readingRules = JSON.parse(urlParams.get('readingRules'))
+const showBothEmbeddedLanguages = JSON.parse(urlParams.get('showBothEmbeddedLanguages'))
+window.setShowBothEmbeddedLanguages = showBoth => reader.view.setShowBothEmbeddedLanguages(showBoth)
 
 fetch(url)
   .then(res => res.blob())

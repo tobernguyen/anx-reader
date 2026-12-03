@@ -1,4 +1,4 @@
-# Fork-only: builds a signed arm64 APK and publishes it as a GitHub release on every push to `eink`.
+# Fork-only: builds signed arm64 candidates and publishes releases from eink.
 #
 # Updating from upstream:
 #   git fetch upstream && git merge upstream/develop
@@ -9,7 +9,7 @@ name: E-ink Android
 
 on:
   push:
-    branches: [eink]
+    branches: [eink, 'codex/anx-bilingual']
   workflow_dispatch:
 
 permissions:
@@ -48,7 +48,27 @@ jobs:
           dart run build_runner build --delete-conflicting-outputs
           flutter build apk --release --split-per-abi --target-platform android-arm64
 
+      - name: Build side-by-side test APK
+        if: github.ref != 'refs/heads/eink'
+        run: |
+          mkdir -p signed-candidates
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk signed-candidates/anx-reader-eink-upgrade.apk
+          sed -i 's/applicationId "com.anxcye.anx_reader"/applicationId "com.anxcye.anx_reader.candidate"/' android/app/build.gradle
+          grep -F 'applicationId "com.anxcye.anx_reader.candidate"' android/app/build.gradle
+          flutter build apk --release --split-per-abi --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk signed-candidates/anx-reader-eink-test.apk
+
+      - name: Upload signed candidates
+        if: github.ref != 'refs/heads/eink'
+        uses: actions/upload-artifact@v4
+        with:
+          name: anx-reader-eink-arm64-${{ github.sha }}
+          path: signed-candidates/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Release
+        if: github.ref == 'refs/heads/eink'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

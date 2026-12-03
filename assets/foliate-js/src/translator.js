@@ -1,3 +1,5 @@
+import { EMBEDDED_HIDDEN_ATTR } from './embedded-translations.js'
+
 // Translation modes
 export const TranslationMode = {
   OFF: 'off',
@@ -144,7 +146,7 @@ export class Translator {
         }
         
         // Skip translation elements
-        if (child.classList.contains('translated-text')) {
+        if (child.classList.contains('translated-text') || child.hasAttribute(EMBEDDED_HIDDEN_ATTR)) {
           continue
         }
         
