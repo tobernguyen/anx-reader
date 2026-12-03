@@ -140,17 +140,147 @@ const buildRangeContextText = (range) => {
   return contextText;
 };
 
-const handleSelection = (view, doc, index) => {
+const isWordChar = (ch) => !!ch && /[A-Za-z0-9\u00C0-\u024F\u3400-\u9FFF\uF900-\uFAFF]/.test(ch);
+
+
+/** CJK Unified Ideographs + compatibility ideographs (Chinese-focused). */
+const CJK_CHAR_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
+const CJK_ONLY_RE = /^[\u3400-\u9FFF\uF900-\uFAFF]+$/;
+
+/**
+ * Android WebView long-press often selects a single CJK character.
+ * Expand that selection to the surrounding Chinese word via Intl.Segmenter.
+ * No-op when Segmenter is unavailable, selection is not a short CJK run,
+ * or the range crosses nodes. Does not touch Latin / multi-word selections.
+ */
+const expandCjkWordRange = (range, locale = 'zh') => {
+  if (!range || typeof Intl === 'undefined' || typeof Intl.Segmenter !== 'function') {
+    return range;
+  }
+
+  const selected = range.toString();
+  const trimmed = selected.trim();
+  if (!trimmed || !CJK_ONLY_RE.test(trimmed)) return range;
+
+  // Single CJK char, or a very short CJK run that is clearly the WebView default.
+  const codePoints = [...trimmed];
+  if (codePoints.length === 0 || codePoints.length > 2) return range;
+
+  if (range.startContainer !== range.endContainer) return range;
+  if (range.startContainer.nodeType !== Node.TEXT_NODE) return range;
+
+  const node = range.startContainer;
+  const fullText = node.textContent || '';
+  if (!fullText) return range;
+
+  let segmenter;
+  try {
+    segmenter = new Intl.Segmenter(locale || 'zh', { granularity: 'word' });
+  } catch (_) {
+    try {
+      segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
+    } catch (_) {
+      return range;
+    }
+  }
+
+  const selStart = range.startOffset;
+  const selEnd = range.endOffset;
+
+  for (const { segment, index, isWordLike } of segmenter.segment(fullText)) {
+    const segEnd = index + segment.length;
+    if (selStart < index || selEnd > segEnd) continue;
+    // Only expand into word-like CJK segments; skip punctuation / spaces.
+    if (!isWordLike || !CJK_CHAR_RE.test(segment)) return range;
+    if (index === selStart && segEnd === selEnd) return range;
+    try {
+      const expanded = range.cloneRange();
+      expanded.setStart(node, index);
+      expanded.setEnd(node, segEnd);
+      return expanded;
+    } catch (_) {
+      return range;
+    }
+  }
+  return range;
+};
+
+const expandAndroidCjkSelection = (doc) => {
   const selection = doc.getSelection();
   const range = getSelectionRange(selection);
+  if (!range) return;
+  const locale =
+    doc.documentElement?.lang
+    || doc.body?.lang
+    || 'zh';
+  const expanded = expandCjkWordRange(range, locale);
+  if (
+    expanded.startContainer === range.startContainer
+    && expanded.startOffset === range.startOffset
+    && expanded.endContainer === range.endContainer
+    && expanded.endOffset === range.endOffset
+  ) {
+    return;
+  }
+  try {
+    selection.removeAllRanges();
+    selection.addRange(expanded);
+  } catch (_) {}
+};
+
+
+/** CEF OSR hit-testing can place carets one glyph inside word edges. */
+const expandRangeForCefHitTest = (range) => {
+  const r = range.cloneRange();
+  try {
+    if (r.startContainer.nodeType === Node.TEXT_NODE && r.startOffset > 0) {
+      const text = r.startContainer.textContent || '';
+      const prev = text[r.startOffset - 1];
+      const curr = text[r.startOffset] ?? '';
+      if (isWordChar(prev) && isWordChar(curr)) {
+        r.setStart(r.startContainer, r.startOffset - 1);
+      }
+    }
+    if (r.endContainer.nodeType === Node.TEXT_NODE) {
+      const text = r.endContainer.textContent || '';
+      if (r.endOffset < text.length && r.endOffset > 0) {
+        const last = text[r.endOffset - 1];
+        const next = text[r.endOffset];
+        if (isWordChar(last) && isWordChar(next)) {
+          r.setEnd(r.endContainer, r.endOffset + 1);
+        }
+      }
+    }
+  } catch (_) {}
+  return r;
+};
+
+const handleSelection = (view, doc, index) => {
+  const selection = doc.getSelection();
+  let range = getSelectionRange(selection);
 
   if (!range) return;
+
+  // Linux CEF: nudge endpoints that landed one char inside a word.
+  const isLinuxDesktop = typeof navigator !== 'undefined'
+    && /Linux/i.test(navigator.platform || '')
+    && !/Android/i.test(navigator.userAgent || '');
+  if (isLinuxDesktop) {
+    range = expandRangeForCefHitTest(range);
+    try {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    } catch (_) {}
+  }
 
   const position = getPosition(range);
   const cfi = view.getCFI(index, range);
   const lang = 'en-US'
 
-  let text = selection.toString();
+  let text = range.toString();
+  if (!text) {
+    text = selection.toString();
+  }
   if (!text) {
     const newSelection = range.startContainer.ownerDocument.getSelection();
     newSelection.removeAllRanges();
@@ -256,13 +386,52 @@ const setSelectionHandler = (view, doc, index) => {
     if (!hasActiveSelection) return;
     hasActiveSelection = false;
     lastPointerUpRange = null;
-    doc.__anxSelectionClearedAt = Date.now();
-    doc.__anxSuppressClick = true;
+    // Programmatic clearSelection (menu onClose) must not suppress clicks.
+    if (window.__anxProgrammaticClear) {
+      doc.__anxSelectionClearedAt = 0;
+      doc.__anxSuppressClick = false;
+    } else {
+      // User dismiss click: suppress only for the remainder of this event turn
+      // (so the same click does not page-turn). Clear on the next macrotask —
+      // otherwise if click-view never ran (handler bailed while selection was
+      // still a Range), the *next* center click is wrongly eaten.
+      doc.__anxSelectionClearedAt = Date.now();
+      doc.__anxSuppressClick = true;
+      setTimeout(() => {
+        doc.__anxSuppressClick = false;
+        doc.__anxSelectionClearedAt = 0;
+      }, 0);
+    }
     stopAutoPageSession(view);
     callFlutter('onSelectionCleared');
   };
 
   doc.addEventListener('selectionchange', handleSelectionStateChange);
+
+  // Page-turn keys must turn pages even while text is selected.
+  // Without this, the WebView uses arrows to pan/extend selection (#966).
+  doc.addEventListener('keydown', (e) => {
+    const nextKeys = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ']);
+    const prevKeys = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']);
+    if (!nextKeys.has(e.key) && !prevKeys.has(e.key)) return;
+    // Allow shortcuts with modifiers other than Shift (e.g. Ctrl+Arrow)
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    const selection = doc.getSelection();
+    if (selection && selection.rangeCount > 0) {
+      selection.removeAllRanges();
+    }
+    if (typeof window.clearSelection === 'function') {
+      try { window.clearSelection(); } catch (_) {}
+    }
+    if (nextKeys.has(e.key)) {
+      nextPage();
+    } else {
+      prevPage();
+    }
+  }, true);
 
   const rangesEqual = (a, b) => (
     a.startContainer === b.startContainer
@@ -369,6 +538,18 @@ const setSelectionHandler = (view, doc, index) => {
         handleSelection(view, doc, index);
       }, 600);
     });
+  } else if (!/Android/i.test(navigator.userAgent)) {
+    // Desktop Linux (CEF/Chromium) and other non-Android desktops.
+    // navigator.platform is like "Linux x86_64", so the Win/Mac branches miss it and
+    // it used to fall into the Android path — which only listens for contextmenu /
+    // pointercancel and never fires handleSelection on mouse drag pointerup.
+    doc.addEventListener('contextmenu', e => {
+      e.preventDefault();
+    });
+    doc.addEventListener('pointerup', () => {
+      if (shouldSkipPointerUp()) return;
+      handleSelection(view, doc, index);
+    });
   } else { // Android
     let hasNativeSelectionStarted = false;
     let longPressSettleTimer;
@@ -404,6 +585,9 @@ const setSelectionHandler = (view, doc, index) => {
         longPressSettleTimer = setTimeout(() => {
           const current = getSelectionRange(doc.getSelection());
           if (!pressed || !current || !rangesEqual(pressed, current)) return;
+          // Expand single-CJK long-press to a word once before the menu.
+          // Do not re-expand on later selectionchange / handle drags.
+          expandAndroidCjkSelection(doc);
           if (shouldSkipPointerUp()) return;
           handleSelection(view, doc, index);
         }, 600);
@@ -713,6 +897,9 @@ const getCSS = ({ fontSize,
     }
 
     body {
+        /* Force user writing-mode over EPUB body rules (e.g. vertical-rl in template_rv.css).
+           html alone is not enough: body has its own writing-mode from the book stylesheet. */
+        ${writingModeCSS}
         background: none !important;
         background-color: transparent;
         padding: 0;
@@ -1344,12 +1531,14 @@ class Reader {
 
     if (this.#doc?.__anxSuppressClick) {
       this.#doc.__anxSuppressClick = false;
+      this.#doc.__anxSelectionClearedAt = 0;
       return
     }
 
-    // debounce for 200ms after selection cleared
+    // Same-turn debounce after selection cleared (setTimeout(0) clears this).
     const lastClearedAt = this.#doc?.__anxSelectionClearedAt ?? 0
-    if (lastClearedAt && Date.now() - lastClearedAt < 200) {
+    if (lastClearedAt && Date.now() - lastClearedAt < 50) {
+      this.#doc.__anxSelectionClearedAt = 0;
       return
     }
 
@@ -1739,6 +1928,8 @@ const setStyle = (oldStyle) => {
 
 const refreshLayout = () => {
   const cfi = reader.view.lastLocation?.cfi
+  // only the reflowable paginator has `nextSection`
+  if (!reader.view.renderer.nextSection) return
   window.nextSection().then(() => {
     if (cfi) {
       setTimeout(() => {
@@ -1861,7 +2052,22 @@ window.showContextMenu = () => {
 
 window.getSelection = () => reader.getSelection()
 
-window.clearSelection = () => reader.view.deselect()
+window.clearSelection = () => {
+  window.__anxProgrammaticClear = true
+  try { reader.view.deselect() } finally { window.__anxProgrammaticClear = false }
+}
+window.__anxResetClickSuppress = () => {
+  try {
+    const docs = [document]
+    document.querySelectorAll('iframe').forEach((f) => {
+      try { if (f.contentDocument) docs.push(f.contentDocument) } catch (_) {}
+    })
+    for (const d of docs) {
+      d.__anxSuppressClick = false
+      d.__anxSelectionClearedAt = 0
+    }
+  } catch (_) {}
+}
 
 window.addAnnotation = (annotation) => reader.addAnnotation(annotation)
 
@@ -1869,9 +2075,10 @@ window.addBookmarkHere = () => reader.handleBookmark(false)
 
 window.removeAnnotation = (cfi) => reader.removeAnnotation(cfi)
 
-window.prevSection = () => reader.view.renderer.prevSection()
+// fixed layout renderers have no chapters, so these are no-ops for them
+window.prevSection = () => reader.view.renderer.prevSection?.()
 
-window.nextSection = () => reader.view.renderer.nextSection()
+window.nextSection = () => reader.view.renderer.nextSection?.()
 
 window.initTts = () => reader.view.initTTS()
 
